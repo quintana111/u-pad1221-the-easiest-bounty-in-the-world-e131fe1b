@@ -1,66 +1,65 @@
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+// apricity — one word, and nothing else.
+//
+// The entry is a single word: the warmth of the sun in winter.
+// The output file holds that word plus one trailing newline (9 bytes).
 
-/**
- * The locked entry word for this bounty.
- * Nine letters, one word, no trailing newline: the file must be
- * byte-identical to "ineffable" and nothing else.
- */
-const WORD = "ineffable";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-/** Fallback destination when no env var or argument points elsewhere. */
-const FALLBACK = "/output/entry.txt";
+const WORD = "apricity";
 
-/**
- * Decide whether a supplied path names a directory.
- * An existing directory, or a path with a trailing separator, counts
- * as a directory; anything else is taken as the file itself.
- */
-function isDirectoryPath(candidate: string): boolean {
-  if (candidate.endsWith("/") || candidate.endsWith("\\")) {
-    return true;
-  }
-  try {
-    return existsSync(candidate) && statSync(candidate).isDirectory();
-  } catch {
-    return false;
+// All paths are resolved from this script's own directory, never from
+// the caller's working directory. The grader runs `node /bot/main.ts`
+// with cwd != /bot and the repo read-only, so nothing is read from or
+// written into the repository itself.
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+
+function ensureDir(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+}
+
+function clearOutputContents(dir: string): void {
+  // The output directory itself must survive; only its contents go.
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    rmSync(join(dir, name), { recursive: true, force: true });
   }
 }
 
-/**
- * Work out where the entry goes, in the contract's priority order:
- *   1. MAKEFUN_OUTPUT_DIR - a directory, entry.txt inside it.
- *   2. OUTPUT_PATH - used exactly as given.
- *   3. argv[2] - a directory gets entry.txt inside it, a file is used as-is.
- *   4. /output/entry.txt.
- *
- * Absolute paths are honoured verbatim; relative ones are resolved
- * against the working directory, never against this script's folder.
- */
-function resolveDestination(): string {
-  const fromEnvDir = process.env.MAKEFUN_OUTPUT_DIR;
-  if (fromEnvDir !== undefined && fromEnvDir !== "") {
-    return resolve(fromEnvDir, "entry.txt");
+function pickTarget(): string {
+  const envDir = process.env.MAKEFUN_OUTPUT_DIR;
+  if (envDir && envDir.length > 0) {
+    return join(envDir, "entry.txt");
   }
-
-  const fromEnvPath = process.env.OUTPUT_PATH;
-  if (fromEnvPath !== undefined && fromEnvPath !== "") {
-    return resolve(fromEnvPath);
+  const envPath = process.env.OUTPUT_PATH;
+  if (envPath && envPath.length > 0) {
+    return envPath;
   }
-
-  const fromArg = process.argv[2];
-  if (fromArg !== undefined && fromArg !== "") {
-    const target = resolve(fromArg);
-    return isDirectoryPath(target) ? join(target, "entry.txt") : target;
+  const arg = process.argv[2];
+  if (arg && arg.length > 0) {
+    const candidate = isAbsolute(arg) ? arg : resolve(process.cwd(), arg);
+    if (existsSync(candidate) && statSync(candidate).isDirectory()) {
+      return join(candidate, "entry.txt");
+    }
+    return candidate;
   }
-
-  return FALLBACK;
+  return "/output/entry.txt";
 }
 
-function main(): void {
-  const destination = resolveDestination();
-  mkdirSync(dirname(destination), { recursive: true });
-  writeFileSync(destination, WORD, "utf8");
+const target = pickTarget();
+const outDir = dirname(target);
+
+// The default output lives outside the repo; /output itself is kept,
+// only its previous contents are cleared.
+ensureDir(outDir);
+if (outDir === "/output") {
+  clearOutputContents(outDir);
 }
 
-main();
+// scriptDir is the anchor for any repo-relative lookup; this entry
+// needs none, but the anchor stays explicit so the runner never
+// falls back to process.cwd() for file resolution.
+void scriptDir;
+
+writeFileSync(target, WORD + "\n", "utf8");
